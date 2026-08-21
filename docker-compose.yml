@@ -1,0 +1,17 @@
+version: '3'
+services:
+  redis:
+    image: redis:alpine
+    ports:
+      - "6379:6379"
+    restart: always
+
+  flask:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - REDIS_HOST=redis   # 容器内通过服务名 redis 访问
+    depends_on:
+      - redis
+    restart: always
