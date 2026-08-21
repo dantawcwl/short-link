@@ -38,13 +38,60 @@ def encode_base62(num):
         num //= 62
     return ''.join(reversed(result))
 
-# ---------- 首页（与之前相同） ----------
+# ---------- 首页 ----------
 @app.route('/')
 def index():
-    # 保持你之前的 HTML 页面，不重复贴了，可以复制原版
-    return render_template_string('...')  # 建议从原文件复制
+    html_content = '''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>🔗 短链接生成器</title>
+        <style>
+            body { font-family: system-ui; max-width: 600px; margin: 80px auto; padding: 20px; }
+            input { width: 70%; padding: 12px; font-size: 16px; border: 1px solid #ddd; border-radius: 8px; }
+            button { padding: 12px 24px; background: #2d7aff; color: white; border: none; border-radius: 8px; font-size: 16px; cursor: pointer; }
+            .result { margin-top: 20px; padding: 16px; background: #f0f7ff; border-radius: 8px; }
+        </style>
+    </head>
+    <body>
+        <h1>🔗 短链接生成器</h1>
+        <p>输入长网址，一键生成短链接</p>
+        <input type="url" id="longUrl" placeholder="https://github.com/dantawcw1/..." style="width: 70%;">
+        <button onclick="shorten()">生成</button>
+        <div class="result" id="result"></div>
 
-# ---------- 生成短链（写入 SQLite + Redis） ----------
+        <script>
+            function shorten() {
+                const url = document.getElementById('longUrl').value;
+                if (!url) return alert('请输入网址');
+                document.getElementById('result').innerHTML = '⏳ 生成中...';
+
+                fetch('/shorten', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: url })
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.short_url) {
+                        document.getElementById('result').innerHTML = 
+                            '✅ 短链接：<a href="' + data.short_url + '" target="_blank">' + data.short_url + '</a>';
+                    } else {
+                        document.getElementById('result').innerHTML = '❌ 生成失败，请检查链接';
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('result').innerHTML = '❌ 网络错误，请确保 Flask 服务已启动';
+                });
+            }
+        </script>
+    </body>
+    </html>
+    '''
+    return render_template_string(html_content)
+
+# ---------- 生成短链 ----------
 @app.route('/shorten', methods=['POST'])
 def shorten():
     data = request.get_json()
@@ -62,19 +109,24 @@ def shorten():
     conn.commit()
     conn.close()
 
-    # 写入 Redis（过期时间 7 天，可选）
-    redis_client.setex(f'short:{short_code}', 604800, long_url)
+    # 写入 Redis（如果 Redis 未启动，忽略异常）
+    try:
+        redis_client.setex(f'short:{short_code}', 604800, long_url)
+    except redis.ConnectionError:
+        pass
 
     short_url = f'http://{request.host}/{short_code}'
     return jsonify({'short_url': short_url, 'short_code': short_code})
 
-# ---------- 跳转（先查 Redis，再查 SQLite） ----------
+# ---------- 跳转 ----------
 @app.route('/<short_code>')
 def redirect_to_long(short_code):
     # 1. 查 Redis
-    long_url = redis_client.get(f'short:{short_code}')
+    try:
+        long_url = redis_client.get(f'short:{short_code}')
+    except redis.ConnectionError:
+        long_url = None
     if long_url:
-        # 异步增加访问次数（可做，先跳过）
         return redirect(long_url)
 
     # 2. Redis 未命中，查 SQLite
@@ -90,8 +142,11 @@ def redirect_to_long(short_code):
     conn.commit()
     conn.close()
 
-    # 回写 Redis（下次直接命中）
-    redis_client.setex(f'short:{short_code}', 604800, long_url)
+    # 回写 Redis（忽略异常）
+    try:
+        redis_client.setex(f'short:{short_code}', 604800, long_url)
+    except redis.ConnectionError:
+        pass
     return redirect(long_url)
 
 # ---------- 启动 ----------
